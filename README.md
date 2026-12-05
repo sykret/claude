@@ -15,6 +15,7 @@ HSPICE 넷리스트를 그대로 돌려 HSPICE 형식 결과(`.mt0`, `.lis`)를 
 | [`ringosc/`](ringosc/README.md) | 21단 링 오실레이터: 배선 RC parasitic 분석, 노드별(180nm–A5) 비교, 레이아웃(GDS)·HTML 리포트 |
 | [`.claude/skills/hspice-ngspice/`](.claude/skills/hspice-ngspice/SKILL.md) | HSPICE 넷리스트 → ngspice 실행 → HSPICE 형식 결과(`.mt0/.ma0/.ms0`, `.lis`, CSV) |
 | `hspice-ngspice.skill` | 위 스킬의 설치용 패키지 |
+| [`bench/model_speed/`](bench/model_speed/README.md) | 시뮬레이션 속도 비교: BSIM4 내장 vs OSDI, BSIM4 vs BSIM-CMG |
 | `craft/` | RC 필터 인터랙티브 페이지(`rc-playground.html`)와 Playwright 스크린샷 스크립트 |
 | `rc.sp`, `rc2.sp`, `rctest.py`, `test.py` | 초기 RC 회로 예제 (ahkab 극점/영점 해석) |
 | `patches/` | ahkab 0.18을 Python 3.12+/NumPy 2에서 쓰기 위한 패치 |
