@@ -1,5 +1,6 @@
-pdk/ptm45/tests/*.txt
+build/
 __pycache__/
+pdk/ptm45/tests/*.txt
 *check.log
 *.osdi
 pdk/gaa/models/matrix_a5/
