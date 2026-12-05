@@ -1,3 +1,7 @@
 build/
 __pycache__/
-*.csv
+pdk/ptm45/tests/*.txt
+*check.log
+*.osdi
+pdk/gaa/models/matrix_a5/
+pdk/gaa/cfet.lib
