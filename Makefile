@@ -11,3 +11,5 @@ ringosc:
 	cd ringosc && python3 ringosc.py
 nodes:
 	cd ringosc && python3 layout.py && python3 multinode.py && python3 report.py
+gaa:
+	cd pdk/gaa && sh tools/fetch_matrix.sh && sh tests/idvg_gaa.sh

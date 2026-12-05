@@ -66,3 +66,5 @@ pre_osdi /path/to/pdk/ptm/osdi/bsimcmg.osdi
 - The 180nm card contains the HSPICE-only parameter `tref`. ngspice ignores it and prints a warning; its value equals `tnom` (27 C), so the results are unaffected.
 - The PTM-MG cards target BSIM-CMG 105.03 but are simulated here with the open 111.0.0 model, so results can differ slightly from PTM's published HSPICE values.
 - Source: https://mec.umn.edu/ptm (mirror: SJTU-YONGFU-RESEARCH-GRP/spice_model_collections).
+
+For 3nm GAA nanosheet and A5 CFET models (BSIM-CMG 111.2.1, GEOMOD=5), see `pdk/gaa/README.md`.

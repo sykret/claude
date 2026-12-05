@@ -36,6 +36,8 @@ LAYERS = {  # name: (gds layer, colour, alpha, z-order)
     "via1":    (8, "#555555", 1.00, 7),
     "metal2":  (9, "#ff9f1c", 0.55, 5),
     "fin":     (10, "#6b4f1d", 0.85, 2),
+    "sheet":   (11, "#8c564b", 0.60, 2),   # GAA nanosheet stack (top view)
+    "bpr":     (12, "#9e9e9e", 0.45, 0),   # backside power rail (CFET, not extracted)
 }
 
 
@@ -53,12 +55,27 @@ class Tech:
     fpitch: float = 0.0       # fin pitch [nm] (card FPITCH)
     tfin: float = 0.0         # fin width [nm]
     nfin: tuple = (1, 1)      # fins per NMOS / PMOS (p-fin ~0.9x n-fin current -> balanced)
+    kind: str = ""            # "" (bulk / FinFET from flags) | "gaa" | "cfet"
+    lamxy: tuple = ()         # (lambda_x, lambda_y) [nm]: anisotropic scale fitted to real cells
+    mgeo: tuple = ()          # real local-metal (W, S, T) [nm] from the PDK ITF
+    wgaa: float = 0.0         # nanosheet width [nm] (instance WGAA)
+    lib: str = ""             # model library file (pdk/gaa/*.lib) for GAA / CFET
 
     @property
-    def lam(self):            # lambda [m]
+    def family(self):
+        return self.kind or ("finfet" if self.finfet else "bulk")
+
+    @property
+    def lam(self):            # lambda [m] (x scale)
+        if self.lamxy:
+            return self.lamxy[0] * 1e-9
         if self.finfet:
             return self.mpitch * 1e-9 / 6
         return self.node * 1e-9 / 2
+
+    @property
+    def lamy(self):           # lambda [m] (y scale)
+        return self.lamxy[1] * 1e-9 if self.lamxy else self.lam
 
     @property
     def L(self):              # simulated gate length [m]
@@ -66,9 +83,18 @@ class Tech:
 
     @property
     def label(self):
-        return f"{self.node}nm" + (" FinFET" if self.finfet else "")
+        return {"gaa": f"{self.node:g}nm GAA", "cfet": "A5 CFET"}.get(
+            self.kind, f"{self.node}nm" + (" FinFET" if self.finfet else ""))
+
+    @property
+    def tag(self):            # file-name tag
+        return {"gaa": "3nm_gaa", "cfet": "a5_cfet"}.get(
+            self.kind, f"{self.node}nm" + ("_finfet" if self.finfet else ""))
 
     def metal(self, name="M1"):
+        if self.mgeo:
+            w, sp, t = (v * 1e-9 for v in self.mgeo)
+            return Layer(name, w, sp, t, t, self.k, self.rho)
         w = 3 * self.lam
         return Layer(name, w, w, self.ar * w, self.ar * w, self.k, self.rho)
 
@@ -78,8 +104,8 @@ class Tech:
         return Layer("poly", w, 3 * self.lam, t, 6 * self.lam, 3.9, 8.0 * t)
 
     @property
-    def r_contact(self):      # ohm per contact (grows as contacts shrink)
-        return 10.0 * 180 / self.node
+    def r_contact(self):      # ohm per contact (grows as contacts shrink; held at the 7nm value below)
+        return 10.0 * 180 / max(self.node, 7)
 
     @property
     def r_via(self):
@@ -108,10 +134,23 @@ FINS = [
     Tech(10, {"hp": ("f10hp", 0.75), "lstp": ("f10lstp", 0.75)}, 2.0, 2.40, 7.2e-8, True, 14, 44, 28, 8),
     Tech(7,  {"hp": ("f7hp", 0.7),   "lstp": ("f7lstp", 0.7)},   2.0, 2.35, 8.0e-8, True, 11, 40, 22, 6.5),
 ]
-TECHS = BULK + FINS
+
+# Nanosheet GAA and CFET (BSIM-CMG 111.2.1 GEOMOD=5 cards from open PDKs, pdk/gaa).
+# lambda_x / lambda_y are fitted so the INV / NAND2 cells land on the real cell sizes
+# (GT3 INV 84 x 144 nm, 6-track; MATRIX-A5 CFET INV 78 x 72 nm, 4-track with N stacked on P).
+# Local metal (M0/M2 class) W/S/T, k and resistivity are taken from the PDK ITF files.
+#   "hp" = performance Vt (GT3 LVT, A5 ULVT), "lstp" = low-leakage Vt (GT3 RVT, A5 SVT).
+GAAS = [
+    Tech(3, {"hp": ("g3lvt", 0.7), "lstp": ("g3rvt", 0.7)}, 2.0, 2.4, 1.79e-7, True, 15, 24,
+         kind="gaa", lamxy=(5.25, 144 / 38), mgeo=(12, 12, 24), wgaa=21, lib="gaa.lib"),
+    Tech(0.5, {"hp": ("a5ulvt", 0.7), "lstp": ("a5svt", 0.7)}, 2.67, 2.4, 1.25e-7, True, 12, 16,
+         kind="cfet", lamxy=(78 / 16, 72 / 27), mgeo=(9, 7, 24), wgaa=11, lib="cfet.lib"),
+]
+TECHS = BULK + FINS + GAAS
 
 WN, WP = 4, 8           # device widths [lambda]
 INV_W, NAND_W, CELL_H = 16, 28, 38
+CF_INV_W, CF_NAND_W, CF_H = 16, 24, 27      # CFET cells (N stacked on P, backside power)
 
 
 @dataclass
@@ -222,6 +261,47 @@ def nand2():
     return c
 
 
+def cfet_inverter():
+    """CFET inverter: one active footprint holding the nFET sheets above the pFET sheets.
+    Sources go to backside power rails (not extracted); the shared drain column is contacted
+    from the front (M1 strap 'out'); the input pad sits above the active."""
+    c = Cell("CFET_INV", CF_INV_W)
+    c.r("bpr", 0, 0, CF_INV_W, 3, "gnd"); c.r("bpr", 0, 24, CF_INV_W, 27, "vdd")
+    c.r("active", 2, 6, 14, 18)
+    c.r("poly", 7, 4, 9, 24, "in")
+    c.r("poly", 2.5, 19, 7.5, 24, "in")
+    c.r("contact", 4, 20.5, 6, 22.5, "in"); c.r("metal1", 3, 19.5, 7, 23.5, "in")
+    c.r("contact", 3, 8, 5, 10, "gnd"); c.r("contact", 3, 14, 5, 16, "vdd")     # backside contacts
+    c.r("contact", 11, 8, 13, 10, "out"); c.r("contact", 11, 14, 13, 16, "out")
+    c.r("metal1", 10, 7, 14, 23.5, "out")
+    c.devices = [Device("MN", "nch", "out", "in", "gnd", WN, 5, 5),
+                 Device("MP", "pch", "out", "in", "vdd", WN, 5, 5)]
+    return c
+
+
+def cfet_nand2():
+    """CFET NAND2: top-tier nFETs in series (GND left, out right), bottom-tier pFETs in
+    parallel (VDD left/right, out middle); M1 joins the two output contacts."""
+    c = Cell("CFET_NAND2", CF_NAND_W)
+    c.r("bpr", 0, 0, CF_NAND_W, 3, "gnd"); c.r("bpr", 0, 24, CF_NAND_W, 27, "vdd")
+    c.r("active", 2, 6, 22, 18)
+    c.r("poly", 7, 4, 9, 24, "in"); c.r("poly", 15, 4, 17, 24, "en")
+    c.r("poly", 2.5, 19, 7.5, 24, "in")
+    c.r("contact", 4, 20.5, 6, 22.5, "in"); c.r("metal1", 3, 19.5, 7, 23.5, "in")
+    c.r("poly", 12.5, 19, 17, 24, "en")
+    c.r("contact", 13.5, 20.5, 15.5, 22.5, "en"); c.r("metal1", 12.5, 19.5, 16.5, 23.5, "en")
+    c.r("contact", 3, 14, 5, 16, "gnd"); c.r("contact", 3, 8, 5, 10, "vdd"); c.r("contact", 19, 8, 21, 10, "vdd")
+    c.r("contact", 19, 14, 21, 16, "out")           # top-tier nFET drain
+    c.r("contact", 11, 8, 13, 10, "out")            # bottom-tier pFET drain (middle)
+    c.r("metal1", 18, 11.5, 22, 23.5, "out")
+    c.r("metal1", 10, 7, 14, 13.5, "out"); c.r("metal1", 10, 10.5, 22, 13.5, "out")
+    c.devices = [Device("MNA", "nch", "x", "in", "gnd", WN, 7, 5),
+                 Device("MNB", "nch", "out", "en", "x", WN, 6, 7),
+                 Device("MPA", "pch", "out", "in", "vdd", WN, 7, 5),
+                 Device("MPB", "pch", "out", "en", "vdd", WN, 7, 6)]
+    return c
+
+
 @dataclass
 class RO:
     tech: Tech
@@ -232,16 +312,19 @@ class RO:
     height: float
 
     def area_um2(self):
-        return self.width * self.height * (self.tech.lam * 1e6) ** 2
+        return self.width * self.height * self.tech.lam * self.tech.lamy * 1e12
 
 
 def build_ro(tech, nstage=21):
     """Single-row ring: NAND2 + (nstage-1) inverters, local M1 links, M2 feedback over the row."""
     nets = lambda k: f"n{k % nstage}"       # net n{k} = output of stage k
     shapes, devices = [], []
+    cf = tech.kind == "cfet"
+    mk_nand, mk_inv = (cfet_nand2, cfet_inverter) if cf else (nand2, inverter)
+    ly0, ly1 = (20, 23) if cf else (13, 16)               # local-link M1 track
     x = 0.0
     for k in range(nstage):
-        cell = nand2() if k == 0 else inverter()
+        cell = mk_nand() if k == 0 else mk_inv()
         ren = {"out": nets(k), "in": nets(k - 1), "en": "en", "gnd": "gnd", "vdd": "vdd",
                "x": f"x{k}", "": ""}
         for s in cell.shapes:
@@ -253,11 +336,16 @@ def build_ro(tech, nstage=21):
                                       d.w, d.ld, d.ls)))
         # local link: this output -> next cell's input pad (M1, y 13..16)
         if k < nstage - 1:
-            xo = x + (24 if k == 0 else 14)            # right edge of output strap
+            xo = x + (cell.width - (2 if cf else 4) if k == 0 else 14)   # right edge of output strap
             xn = x + cell.width + 3                    # next input pad left edge
-            shapes.append(Shape("metal1", xo, 13, xn, 16, nets(k)))
+            shapes.append(Shape("metal1", xo, ly0, xn, ly1, nets(k)))
         x += cell.width
-    if tech.finfet:   # draw fins across each active region at the card fin pitch
+    if tech.kind in ("gaa", "cfet"):   # nanosheet stack (WGAA wide) along each active region
+        tw = tech.wgaa * 1e-9 / tech.lamy
+        for a in [q for q in shapes if q.layer == "active"]:
+            yc = (a.y0 + a.y1) / 2
+            shapes.append(Shape("sheet", a.x0 - 1, yc - tw / 2, a.x1 + 1, yc + tw / 2))
+    elif tech.finfet:   # draw fins across each active region at the card fin pitch
         fp, tw = tech.fpitch * 1e-9 / tech.lam, tech.tfin * 1e-9 / tech.lam
         for a in [q for q in shapes if q.layer == "active"]:
             n = tech.nfin[0] if a.y0 < 15 else tech.nfin[1]
@@ -268,6 +356,13 @@ def build_ro(tech, nstage=21):
     # feedback: last output (x_last+10..14) -> M2 track over the VDD rail -> NAND input pad
     xl = x - INV_W
     fb = nets(nstage - 1)
+    if cf:   # under the row: last strap -> M2 track at the bottom -> NAND input pad
+        shapes += [Shape("via1", xl + 11, 8, xl + 13, 10, fb),
+                   Shape("metal2", xl + 10.5, 0.5, xl + 13.5, 10.5, fb),
+                   Shape("metal2", 3.5, 0.5, xl + 13.5, 3.5, fb),
+                   Shape("metal2", 3.5, 0.5, 6.5, 23, fb),
+                   Shape("via1", 4, 20.5, 6, 22.5, fb)]
+        return RO(tech, nstage, shapes, devices, x, CF_H)
     shapes += [Shape("via1", xl + 11, 26, xl + 13, 28, fb),
                Shape("metal2", xl + 10.5, 25.5, xl + 13.5, 36.5, fb),
                Shape("metal2", 3.5, 33.5, xl + 13.5, 36.5, fb),
@@ -282,19 +377,25 @@ def extract(ro):
     Wires: R = rho_eff*len/(W*T) (sheet resistance for poly), C = per-length model * len.
     Contacts/vias: R each; parallel contacts on the same diffusion are combined."""
     t = ro.tech
-    lam = t.lam
+    lam, lamy = t.lam, t.lamy
     lay = {"metal1": t.metal("M1"), "metal2": t.metal("M2"), "poly": t.poly()}
+    act = [q for q in ro.shapes if q.layer == "active"]
     nets = {}
     for s in ro.shapes:
         if not s.net.startswith("n"):
             continue
         n = nets.setdefault(s.net, {"wire": [], "nc": 0, "nv": 0, "len": {}})
-        w, h = (s.x1 - s.x0) * lam, (s.y1 - s.y0) * lam
+        dx, dy = s.x1 - s.x0, s.y1 - s.y0
+        w, h = dx * lam, dy * lamy
         if s.layer in lay:
             L = lay[s.layer]
-            length, width = max(w, h), min(w, h)
-            if s.layer == "poly" and h > 20 * lam:     # gate finger: subtract the parts over active
-                length = h - (WN + WP) * lam
+            length, width = (w, h) if dx >= dy else (h, w)
+            if s.layer == "poly" and dy > 3 * dx:      # gate finger: subtract the parts over active
+                ov = sum(max(0, min(s.y1, a.y1) - max(s.y0, a.y0)) for a in act
+                         if a.x0 < s.x1 and s.x0 < a.x1)
+                length = (dy - ov) * lamy
+            if t.mgeo and s.layer != "poly":
+                width = L.w                            # real minimum width from the ITF
             geo = Layer(L.name, width, L.s, L.t, L.h, L.k, L.rho)
             n["wire"].append((s.layer, length, geo.r() * length, geo.c_total() * length))
             n["len"][s.layer] = n["len"].get(s.layer, 0) + length
@@ -321,21 +422,23 @@ def extract(ro):
 def write_gds(ro, path):
     import gdstk
     lib = gdstk.Library(unit=1e-6, precision=1e-9)
-    top = lib.new_cell(f"RO{ro.nstage}_{ro.tech.node}nm" + ("_FINFET" if ro.tech.finfet else ""))
-    s = ro.tech.lam * 1e6
+    top = lib.new_cell(f"RO{ro.nstage}_{ro.tech.tag.upper()}")
+    s, sy = ro.tech.lam * 1e6, ro.tech.lamy * 1e6
     for sh in ro.shapes:
-        top.add(gdstk.rectangle((sh.x0 * s, sh.y0 * s), (sh.x1 * s, sh.y1 * s),
+        top.add(gdstk.rectangle((sh.x0 * s, sh.y0 * sy), (sh.x1 * s, sh.y1 * sy),
                                 layer=LAYERS[sh.layer][0]))
-    top.add(gdstk.Label("EN", (22 * s, 14.5 * s), layer=7))
+    ey = 21.5 if ro.tech.kind == "cfet" else 14.5
+    top.add(gdstk.Label("EN", ((14.5 if ro.tech.kind == "cfet" else 22) * s, ey * sy), layer=7))
     lib.write_gds(path)
 
 
-def draw(ax, shapes, scale=1.0, x0=0.0, labels=True):
+def draw(ax, shapes, scale=1.0, x0=0.0, labels=True, yscale=None):
     from matplotlib.patches import Rectangle
+    sy = scale if yscale is None else yscale
     for sh in sorted(shapes, key=lambda q: LAYERS[q.layer][3]):
         _, col, a, z = LAYERS[sh.layer]
-        ax.add_patch(Rectangle(((sh.x0 - x0) * scale, sh.y0 * scale), (sh.x1 - sh.x0) * scale,
-                               (sh.y1 - sh.y0) * scale, facecolor=col, edgecolor=col if a < 1 else "none",
+        ax.add_patch(Rectangle(((sh.x0 - x0) * scale, sh.y0 * sy), (sh.x1 - sh.x0) * scale,
+                               (sh.y1 - sh.y0) * sy, facecolor=col, edgecolor=col if a < 1 else "none",
                                lw=0.3, alpha=a, zorder=z))
 
 
@@ -425,6 +528,47 @@ def fin_figure(outdir):
     fig.tight_layout(); fig.savefig(os.path.join(outdir, "finfet_layout.png"), dpi=150); plt.close(fig)
 
 
+def gaa_figure(outdir):
+    """7nm FinFET vs 3nm GAA vs A5 CFET at one scale (NAND2 + 4 INV), plus inverter close-ups."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    techs = [FINS[-1]] + GAAS
+    fig, ax = plt.subplots(1, 2, figsize=(13, 4.6), gridspec_kw={"width_ratios": [2.0, 1.25]})
+    y = 0.0
+    for t in techs:
+        ro = build_ro(t)
+        cf = t.kind == "cfet"
+        cut = (CF_NAND_W + 4 * CF_INV_W) if cf else (NAND_W + 4 * INV_W)
+        s, sy = t.lam * 1e6, t.lamy * 1e6
+        sub = [Shape(q.layer, q.x0, q.y0 + y / sy, min(q.x1, cut), q.y1 + y / sy, q.net)
+               for q in ro.shapes if q.x0 < cut and not (q.layer == "metal2" and q.x1 > cut)]
+        draw(ax[0], sub, s, yscale=sy)
+        ax[0].text(-0.01, y + ro.height * sy / 2, t.label, ha="right", va="center")
+        ax[0].text(cut * s + 0.01, y + ro.height * sy / 2,
+                   f"INV {(CF_INV_W if cf else INV_W) * s * 1e3:.0f} x {ro.height * sy * 1e3:.0f} nm\n"
+                   f"RO {ro.area_um2():.3f} um2", ha="left", va="center", fontsize=8, color="#444")
+        y += ro.height * sy + 0.04
+    ax[0].set_xlim(-0.2, 0.72); ax[0].set_ylim(-0.02, y)
+    ax[0].set_aspect("equal"); ax[0].set_yticks([]); ax[0].set_xlabel("x [um]")
+    ax[0].set_title("Same scale: NAND2 + 4 INV")
+    x0 = 0.0
+    for t in GAAS:
+        ro = build_ro(t)
+        cf = t.kind == "cfet"
+        a0 = CF_NAND_W if cf else NAND_W
+        w = CF_INV_W if cf else INV_W
+        s, sy = t.lam * 1e9, t.lamy * 1e9
+        draw(ax[1], [q for q in ro.shapes if a0 - 1 <= q.x0 < a0 + w and q.layer != "metal2"],
+             s, x0=a0 - x0 / s, yscale=sy)
+        ax[1].text(x0 + w * s / 2, ro.height * sy + 6, t.label, ha="center", fontsize=9)
+        x0 += w * s + 25
+    ax[1].set_xlim(-8, x0 - 15); ax[1].set_ylim(-8, 165); ax[1].set_aspect("equal")
+    ax[1].set_xlabel("x [nm]"); ax[1].set_ylabel("y [nm]")
+    ax[1].set_title("Inverters: 6-track GAA vs 4-track CFET (N over P)")
+    fig.tight_layout(); fig.savefig(os.path.join(outdir, "gaa_cfet_layout.png"), dpi=150); plt.close(fig)
+
+
 def main():
     outdir = os.path.join(HERE, "results_nodes", "layout")
     os.makedirs(outdir, exist_ok=True)
@@ -432,16 +576,17 @@ def main():
           f" {'n5 R[ohm]':>9} {'n5 C[fF]':>8} {'fb R[ohm]':>9} {'fb C[fF]':>8} {'fb M2[um]':>9}")
     for t in TECHS:
         ro = build_ro(t)
-        write_gds(ro, os.path.join(outdir, f"ro21_{t.node}nm{'_finfet' if t.finfet else ''}.gds"))
+        write_gds(ro, os.path.join(outdir, f"ro21_{t.tag}.gds"))
         ex = extract(ro)
         m1 = t.metal()
         a, b = ex["n5"], ex[f"n{ro.nstage - 1}"]
-        s = t.lam * 1e6
-        print(f"{t.node:5d} {ro.area_um2():10.2f} {ro.width*s:6.2f} x {ro.height*s:5.2f} "
+        s, sy = t.lam * 1e6, t.lamy * 1e6
+        print(f"{t.label:>9} {ro.area_um2():10.3f} {ro.width*s:6.2f} x {ro.height*sy:5.3f} "
               f"{m1.r()*1e-6:12.2f} {m1.c_total()*1e9:11.4f} {a['R']:9.1f} {a['C']*1e15:8.3f} "
               f"{b['R']:9.1f} {b['C']*1e15:8.3f} {b['len_um'].get('metal2', 0):9.2f}")
     figures(outdir)
     fin_figure(outdir)
+    gaa_figure(outdir)
 
 
 if __name__ == "__main__":

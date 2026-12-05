@@ -1,0 +1,102 @@
+* GT3 3nm GAA nanosheet FET (Georgia Tech, BSD-3; models/gt3/LICENSE)
+* Converted by tools/convert_gaa.py for ngspice + OSDI (BSIM-CMG 111.2.1, osdi/bsimcmg-111.2.1)
+* Load the model first:   .control / pre_osdi <path>/osdi/bsimcmg112.osdi / .endc
+* Sections: g3rvt g3lvt   devices: N1 d g s b nch L=.. WGAA=..
+* Parameters dropped (not in BSIM-CMG 111.2.1):
+*   capmod
+*   coremod
+*   fech
+*   prwg
+*   version
+
+.lib g3rvt
+* gt3_rvt.mod: nmos_rvt/pmos_rvt; nominal VDD = 0.7 V; standard-cell devices: L=15n WGAA=21n
+.model nch bsimcmg_va type=1
++ l=1.5e-8 easub=4.0727 ni0sub=1.1055e+16 bg0sub=1.1242 nc0sub=2.9951e+25 phig=4.34716
++ rdsw=50 rdswmin=50 cdscd=0.0321295 vsat=157689 ua=0.25392 pdibl2=0.0201662
++ pclm=1e-10 pclmg=0 bulkmod=1 igcmod=0 igbmod=0 gidlmod=0
++ geomod=5 cgeomod=0 iimod=0 rdsmod=0 tnom=25 xl=0
++ lint=0 ll=0 llc=0 lln=1 dlc=0 eot=1e-09
++ fpitch=3e-08 wgaa=2.1e-08 tgaa=5e-09 tsus=1e-08 nf=1 nfin=1
++ ngaa=3 nbody=2e+24 nsd=2e+26 ngate=0 lphig=0 lrdsw=0
++ ardsw=0 brdsw=1e-08 cit=0 cdsc=0.0839264 lcdsc=0 lcdscd=0
++ dvt0=0 ldvt0=0 dvt1=0.7 ldvt1=0 phin=0 lphin=0
++ eta0=0 leta0=0 dsub=1.06 ldsub=0 k1rsce=0 lk1rsce=0
++ lpe0=0 llpe0=0 qmfactor=1 qm0=0.0464194 lvsat=0 avsat=0
++ bvsat=6e-08 avsat1=0 bvsat1=6e-08 ksativ=0.986267 lksativ=0 deltavsat=1
++ mexp=3.0695 lmexp=0 amexp=0 bmexp=1 ptwg=0 lptwg=0
++ aptwg=0 bptwg=6e-08 u0=0.018116 lu0=0 etamob=6.3642 up=0
++ lup=0 lpa=1 lua=0 aua=0 bua=6e-08 eu=1.66404
++ leu=0 ud=6.17595e-09 lud=0 aud=0 bud=5e-08 ucs=1.0069
++ lucs=0 pdibl1=1e-09 lpdibl1=0 lpdibl2=0 drout=1.06 ldrout=0
++ pvag=9.97772 lpvag=0 lpclm=0 cfs=0 dvtp1=1 cgsl=9.96626e-11
++ cgso=2.45293e-10 cgdo=2.45293e-10 cgdl=9.96626e-11 ckappas=0.600084 deltawcv=-1.17947e-08 qmtcencv=0.650826
++ ckappad=0.600084
+.model pch bsimcmg_va type=-1
++ l=1.5e-8 easub=4.0727 ni0sub=1.1055e+16 bg0sub=1.1242 nc0sub=2.9951e+25 phig=4.90216
++ rdsw=50 rdswmin=50 cdscd=0.0785789 vsat=40337.9 ua=1.25862 pdibl2=0.0015979
++ pclm=1e-10 pclmg=0 bulkmod=1 igcmod=0 igbmod=0 gidlmod=0
++ geomod=5 cgeomod=0 iimod=0 rdsmod=0 tnom=25 xl=0
++ lint=0 ll=0 llc=0 lln=1 dlc=0 eot=1e-09
++ fpitch=3e-08 wgaa=2.1e-08 tgaa=5e-09 tsus=1e-08 nf=1 nfin=1
++ ngaa=3 nbody=2e+24 nsd=2e+26 ngate=0 lphig=0 lrdsw=0
++ ardsw=0 brdsw=1e-08 cit=0 cdsc=0.0731689 lcdsc=0 lcdscd=0
++ dvt0=0 ldvt0=0 dvt1=0.7 ldvt1=0 phin=0 lphin=0
++ eta0=0 leta0=0 dsub=1.06 ldsub=0 k1rsce=0 lk1rsce=0
++ lpe0=0 llpe0=0 qmfactor=1 qm0=0.0682119 lvsat=0 avsat=0
++ bvsat=6e-08 avsat1=0 bvsat1=6e-08 ksativ=2.39503 lksativ=0 deltavsat=1
++ mexp=2 lmexp=0 amexp=0 bmexp=1 ptwg=0 lptwg=0
++ aptwg=0 bptwg=6e-08 u0=0.0105895 lu0=0 etamob=3.2655 up=0
++ lup=0 lpa=1 lua=0 aua=0 bua=6e-08 eu=1.33375
++ leu=0 ud=0.073023 lud=0 aud=0 bud=5e-08 ucs=1.30913
++ lucs=0 pdibl1=1e-09 lpdibl1=0 lpdibl2=0 drout=1.06 ldrout=0
++ pvag=8.69475e-05 lpvag=0 lpclm=0 cfs=0 dvtp1=1 cgsl=1.19107e-10
++ cgso=2.28789e-10 cgdo=2.28789e-10 cgdl=1.19107e-10 ckappas=0.6 deltawcv=-1.22993e-08 qmtcencv=0.625198
++ ckappad=0.6
+.endl g3rvt
+
+.lib g3lvt
+* gt3_lvt.mod: nmos_lvt/pmos_lvt; nominal VDD = 0.7 V; standard-cell devices: L=15n WGAA=21n
+.model nch bsimcmg_va type=1
++ l=1.5e-08 easub=4.0727 ni0sub=1.1055e+16 bg0sub=1.1242 nc0sub=2.9951e+25 phig=4.27401
++ rdsw=50 rdswmin=50 cdscd=0.0086794 vsat=154513 ua=0.133692 pdibl2=0.0282652
++ pclm=1e-10 pclmg=0 bulkmod=1 igcmod=0 igbmod=0 gidlmod=0
++ geomod=5 cgeomod=0 iimod=0 rdsmod=0 tnom=25 xl=0
++ lint=0 ll=0 llc=0 lln=1 dlc=0 eot=1e-09
++ fpitch=3e-08 wgaa=2.1e-08 tgaa=5e-09 tsus=1e-08 nf=1 nfin=1
++ ngaa=3 nbody=2e+24 nsd=2e+26 ngate=0 lphig=0 lrdsw=0
++ ardsw=0 brdsw=1e-08 cit=0 cdsc=0.0839264 lcdsc=0 lcdscd=0
++ dvt0=0 ldvt0=0 dvt1=0.7 ldvt1=0 phin=0 lphin=0
++ eta0=0 leta0=0 dsub=1.06 ldsub=0 k1rsce=0 lk1rsce=0
++ lpe0=0 llpe0=0 qmfactor=1 qm0=0.0464194 lvsat=0 avsat=0
++ bvsat=6e-08 avsat1=0 bvsat1=6e-08 ksativ=1.00614 lksativ=0 deltavsat=1
++ mexp=3.21594 lmexp=0 amexp=0 bmexp=1 ptwg=0 lptwg=0
++ aptwg=0 bptwg=6e-08 u0=0.0178152 lu0=0 etamob=10 up=0
++ lup=0 lpa=1 lua=0 aua=0 bua=6e-08 eu=1.57252
++ leu=0 ud=0.00255097 lud=0 aud=0 bud=5e-08 ucs=5.76217
++ lucs=0 pdibl1=1e-09 lpdibl1=0 lpdibl2=0 drout=1.06 ldrout=0
++ pvag=18.3408 lpvag=0 lpclm=0 cfs=0 dvtp1=1 cgsl=1.01294e-10
++ cgso=2.30504e-10 cgdo=2.30504e-10 cgdl=1.01294e-10 ckappas=0.522953 deltawcv=-1.08134e-08 qmtcencv=0.672143
++ ckappad=0.522953
+.model pch bsimcmg_va type=-1
++ l=1.5e-08 easub=4.0727 ni0sub=1.1055e+16 bg0sub=1.1242 nc0sub=2.9951e+25 phig=4.97732
++ rdsw=50 rdswmin=50 cdscd=0.086613 vsat=61521.6 ua=3.2977 pdibl2=0.00339579
++ pclm=1e-10 pclmg=0 bulkmod=1 igcmod=0 igbmod=0 gidlmod=0
++ geomod=5 cgeomod=0 iimod=0 rdsmod=0 tnom=25 xl=0
++ lint=0 ll=0 llc=0 lln=1 dlc=0 eot=1e-09
++ fpitch=3e-08 wgaa=2.1e-08 tgaa=5e-09 tsus=1e-08 nf=1 nfin=1
++ ngaa=3 nbody=2e+24 nsd=2e+26 ngate=0 lphig=0 lrdsw=0
++ ardsw=0 brdsw=1e-08 cit=0 cdsc=0.073514 lcdsc=0 lcdscd=0
++ dvt0=0 ldvt0=0 dvt1=0.7 ldvt1=0 phin=0 lphin=0
++ eta0=0 leta0=0 dsub=1.06 ldsub=0 k1rsce=0 lk1rsce=0
++ lpe0=0 llpe0=0 qmfactor=1 qm0=0.0945451 lvsat=0 avsat=0
++ bvsat=6e-08 avsat1=0 bvsat1=6e-08 ksativ=1.50701 lksativ=0 deltavsat=1
++ mexp=2.17806 lmexp=0 amexp=0 bmexp=1 ptwg=0 lptwg=0
++ aptwg=0 bptwg=6e-08 u0=0.0122268 lu0=0 etamob=1.81838 up=0
++ lup=0 lpa=1 lua=0 aua=0 bua=6e-08 eu=1.0975
++ leu=0 ud=0.0226933 lud=0 aud=0 bud=5e-08 ucs=1.85463
++ lucs=0 pdibl1=1e-09 lpdibl1=0 lpdibl2=0 drout=1.06 ldrout=0
++ pvag=0 lpvag=0 lpclm=0 cfs=0 dvtp1=1 cgsl=4.6711e-13
++ cgso=3.78175e-10 cgdo=3.78175e-10 cgdl=4.6711e-13 ckappas=0.584699 deltawcv=-7.64315e-09 qmtcencv=0.818608
++ ckappad=0.584699
+.endl g3lvt

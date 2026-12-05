@@ -4,7 +4,8 @@ import html
 import math
 import os
 
-from layout import TECHS, BULK, FINS, LAYERS, CELL_H, INV_W, NAND_W, build_ro, extract, inverter, nand2
+from layout import (TECHS, BULK, FINS, GAAS, LAYERS, CELL_H, INV_W, NAND_W, CF_INV_W, CF_NAND_W, CF_H,
+                    build_ro, extract, inverter, nand2, cfet_inverter, cfet_nand2)
 from multinode import load
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,7 +15,10 @@ rows = load()
 G = lambda n, c, k: [r for r in rows if r["node"] == n and r["corner"] == c and r["config"] == k][0]
 MAIN = lambda t: "bulk" if "bulk" in t.corners else "hp"
 LPC = lambda t: "lp" if "lp" in t.corners else ("lstp" if "lstp" in t.corners else None)
-NLAB = lambda t: f"<b>{t.node}</b>" + (" <small>FinFET</small>" if t.finfet else "")
+NLAB = lambda t: {"gaa": f"<b>{t.node:g}</b> <small>GAA</small>", "cfet": "<b>A5</b> <small>CFET</small>"}.get(
+    t.kind, f"<b>{t.node}</b>" + (" <small>FinFET</small>" if t.finfet else ""))
+XLAB = {t.node: ("A5" if t.kind == "cfet" else f"{t.node:g}") for t in TECHS}   # chart axis labels
+TIPN = {t.node: t.label for t in TECHS}
 NODES = [t.node for t in TECHS]
 CFG_LABEL = {"intrinsic": "소자만 (배선 없음)", "layout": "레이아웃 추출", "wire10": "+10 µm 배선/단",
              "wire100": "+100 µm 배선/단"}
@@ -63,7 +67,8 @@ def layout_svg(shapes, x0, x1, y0, y1, scale, title, labels=(), height_px=None, 
 def legend_layers():
     items = []
     names = {"nwell": "N-well", "active": "Active", "nplus": "N+ implant", "pplus": "P+ implant",
-             "poly": "Poly", "contact": "Contact", "metal1": "Metal1", "via1": "Via1", "metal2": "Metal2", "fin": "Fin"}
+             "poly": "Poly", "contact": "Contact", "metal1": "Metal1", "via1": "Via1", "metal2": "Metal2", "fin": "Fin",
+             "sheet": "Nanosheet", "bpr": "Backside power rail"}
     for k in LAYERS:
         items.append(f'<span class="lg"><svg width="14" height="14" aria-hidden="true">'
                      f'<rect width="14" height="14" class="L-{k}"/></svg>{names[k]}</span>')
@@ -166,6 +171,58 @@ def finfet_figures():
             f'NMOS/PMOS 각 {t.nfin[0]} fin (갈색 가로선).</figcaption></figure></div>')
 
 
+def gaa_figures():
+    """7nm FinFET, 3nm GAA and A5 CFET rows at one scale (x and y scaled separately for the last two),
+    plus GAA and CFET inverter close-ups in nm."""
+    from layout import Shape
+    s = 1300.0  # px per um
+    techs = GAAS[::-1] + [FINS[-1]]          # drawn bottom-up: FinFET ends on top
+    parts, y, gap = [], 0.0, 0.03
+    hts = [build_ro(t).height * t.lamy * 1e6 for t in techs]
+    total_h = sum(h + gap for h in hts)
+    wmax = 0.0
+    for t, h in zip(techs, hts):
+        ro = build_ro(t)
+        cf = t.kind == "cfet"
+        cut = (CF_NAND_W + 4 * CF_INV_W) if cf else (NAND_W + 4 * INV_W)
+        ux, uy = t.lam * 1e6, t.lamy * 1e6
+        sub = [q for q in ro.shapes if q.x0 < cut and not (q.layer == "metal2" and q.x1 > cut)]
+        for q in sorted(sub, key=lambda q: LAYERS[q.layer][3]):
+            X = q.x0 * ux * s
+            Y = (total_h - y - q.y1 * uy) * s
+            parts.append(f'<rect x="{X+110:.2f}" y="{Y:.2f}" width="{(min(q.x1, cut)-q.x0)*ux*s:.2f}" '
+                         f'height="{(q.y1-q.y0)*uy*s:.2f}" class="L-{q.layer}"/>')
+        cy = (total_h - y - h / 2) * s
+        iw = (CF_INV_W if cf else INV_W) * ux * 1e3
+        parts.append(f'<text x="100" y="{cy+5:.1f}" class="lay-node" text-anchor="end">{t.label}</text>')
+        parts.append(f'<text x="{110 + cut*ux*s + 12:.1f}" y="{cy-4:.1f}" class="lay-note">INV {iw:.0f} × {h*1e3:.0f} nm</text>'
+                     f'<text x="{110 + cut*ux*s + 12:.1f}" y="{cy+13:.1f}" class="lay-note">RO {ro.area_um2():.3f} µm²</text>')
+        wmax = max(wmax, cut * ux)
+        y += h + gap
+    wpx, hpx = 110 + wmax * s + 190, total_h * s + 30
+    parts.append(f'<line x1="110" y1="{hpx-12}" x2="{110+0.1*s}" y2="{hpx-12}" class="lay-scale"/>'
+                 f'<text x="{110+0.1*s+8}" y="{hpx-7}" class="lay-note">100 nm</text>')
+    rows = (f'<svg viewBox="0 0 {wpx:.1f} {hpx:.1f}" class="lay" role="img" aria-label="7nm FinFET, 3nm GAA, A5 CFET 레이아웃">'
+            + "".join(parts) + "</svg>")
+
+    def close(t, a0, w):
+        ro = build_ro(t)
+        nm, nmy = t.lam * 1e9, t.lamy * 1e9
+        cell = [Shape(q.layer, (q.x0 - a0) * nm, q.y0 * nmy, (q.x1 - a0) * nm, q.y1 * nmy, q.net)
+                for q in ro.shapes if a0 - 1 <= q.x0 < a0 + w and q.layer != "metal2"]
+        return layout_svg(cell, -6, w * nm + 6, -6, 160, 2.2, f"{t.label} inverter", grid=None)
+    g, c = GAAS
+    cg, cc = close(g, NAND_W, INV_W), close(c, CF_NAND_W, CF_INV_W)
+    return (f'<figure class="wide"><div class="svgwrap scroll">{rows}</div><figcaption>7nm FinFET, 3nm GAA, A5 CFET 링의 앞부분을 '
+            f'같은 축척으로 그렸습니다. GAA·CFET 는 x(게이트 방향)와 y(트랙 방향) 축척을 따로 맞춰 실제 표준 셀 크기(GT3 인버터 '
+            f'84 × 144 nm, MATRIX-A5 인버터 78 × 72 nm)와 같게 했습니다. CFET 는 nFET 를 pFET 위에 쌓아 셀 높이가 GAA 의 절반이고 '
+            f'전원은 후면 레일(회색)로 공급됩니다.</figcaption></figure>'
+            f'<div class="cells eq"><figure><div class="svgwrap">{cg}</div><figcaption>3nm GAA 인버터 (6-track): nFET·pFET 가 '
+            f'따로 놓이고 각각 21 nm 폭 nanosheet 3장(갈색 띠).</figcaption></figure>'
+            f'<figure><div class="svgwrap">{cc}</div><figcaption>A5 CFET 인버터 (4-track): 하나의 활성 영역에 nFET(위층)와 '
+            f'pFET(아래층) 11 nm sheet 를 쌓고, 드레인은 앞면 M1 스트랩 하나로 묶습니다.</figcaption></figure></div>')
+
+
 # ------------------------------------------------------------------ charts
 def log_ticks(lo, hi):
     ticks = []
@@ -195,7 +252,7 @@ def line_chart(cid, title, series, ylabel, logy=True, ymin=None, ymax=None, unit
         yv = lambda v: mt + ph - (math.log10(v) - math.log10(lo)) / (math.log10(hi) - math.log10(lo)) * ph
         ticks = log_ticks(lo, hi)
         if len(ticks) > 9:
-            ticks = [t for t in ticks if str(t)[0] == "1"]
+            ticks = [t for t in ticks if abs(math.log10(t) - round(math.log10(t))) < 1e-9]
     else:
         yv = lambda v: mt + ph - (v - lo) / (hi - lo) * ph
         step = (hi - lo) / 5
@@ -206,9 +263,13 @@ def line_chart(cid, title, series, ylabel, logy=True, ymin=None, ymax=None, unit
             ticks.append(round(v, 10)); v += step
     o = [f'<svg viewBox="0 0 {W} {H}" class="chart" id="{cid}" role="img" aria-label="{html.escape(title)}">']
     xb = (xl(22) + xl(20)) / 2
-    o.append(f'<rect x="{xb:.1f}" y="{mt}" width="{ml+pw-xb:.1f}" height="{ph}" class="finband"/>'
-             f'<text x="{xb+6:.1f}" y="{mt-9}" class="bandlab">FinFET (BSIM-CMG) →</text>'
-             f'<text x="{xb-6:.1f}" y="{mt-9}" class="bandlab" text-anchor="end">← planar bulk</text>')
+    xg = (xl(7) + xl(3)) / 2
+    o.append(f'<rect x="{xb:.1f}" y="{mt}" width="{xg-xb:.1f}" height="{ph}" class="finband"/>'
+             f'<rect x="{xg:.1f}" y="{mt}" width="{ml+pw-xg:.1f}" height="{ph}" class="gaaband"/>'
+             f'<line x1="{xg:.1f}" x2="{xg:.1f}" y1="{mt}" y2="{mt+ph}" class="famline"/>'
+             f'<text x="{(xb+xg)/2:.1f}" y="{mt-9}" class="bandlab" text-anchor="middle">FinFET (PTM-MG)</text>'
+             f'<text x="{(xg+ml+pw)/2:.1f}" y="{mt-9}" class="bandlab" text-anchor="middle">GAA·CFET</text>'
+             f'<text x="{xb-6:.1f}" y="{mt-9}" class="bandlab" text-anchor="end">← planar bulk (PTM)</text>')
     for t in ticks:
         y = yv(t)
         o.append(f'<line x1="{ml}" x2="{ml+pw}" y1="{y:.1f}" y2="{y:.1f}" class="grid"/>'
@@ -216,7 +277,7 @@ def line_chart(cid, title, series, ylabel, logy=True, ymin=None, ymax=None, unit
     for n in xs:
         x = xl(n)
         o.append(f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{mt+ph}" y2="{mt+ph+5}" class="axis"/>'
-                 f'<text x="{x:.1f}" y="{mt+ph+20}" class="tick" text-anchor="middle">{n}</text>')
+                 f'<text x="{x:.1f}" y="{mt+ph+20}" class="tick" text-anchor="middle">{XLAB[n]}</text>')
     o.append(f'<line x1="{ml}" x2="{ml+pw}" y1="{mt+ph}" y2="{mt+ph}" class="axis"/>')
     o.append(f'<text x="{ml+pw/2}" y="{H-6}" class="axlab" text-anchor="middle">기술 노드 [nm]</text>')
     o.append(f'<text transform="translate(14 {mt+ph/2}) rotate(-90)" class="axlab" text-anchor="middle">'
@@ -224,7 +285,9 @@ def line_chart(cid, title, series, ylabel, logy=True, ymin=None, ymax=None, unit
     used = []
     for s in series:
         pts = [(xl(n), yv(v), n, v) for n, v in s["pts"] if v > 0]
-        d = " ".join(f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y, _, _) in enumerate(pts))
+        # a new sub-path at the FinFET -> GAA boundary: different PDK sources, not one trend line
+        d = " ".join(f"{'M' if i == 0 or (n == 3 and pts[i-1][2] == 7) else 'L'}{x:.1f},{y:.1f}"
+                     for i, (x, y, n, _) in enumerate(pts))
         o.append(f'<path d="{d}" class="ln {s["cls"]}{" dash" if s.get("dash") else ""}"/>')
         for x, y, n, v in pts:
             if s["marker"] == "s":
@@ -235,7 +298,7 @@ def line_chart(cid, title, series, ylabel, logy=True, ymin=None, ymax=None, unit
                 o.append(f'<path d="M{x:.1f},{y-5.5:.1f} L{x+5.5:.1f},{y+4.5:.1f} L{x-5.5:.1f},{y+4.5:.1f}Z" class="mk {s["cls"]}"/>')
             else:
                 o.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" class="mk {s["cls"]}"/>')
-            tip = f'{s["name"]} · {n} nm: {fmt(v, 4)} {unit}'
+            tip = f'{s["name"]} · {TIPN[n]}: {fmt(v, 4)} {unit}'
             o.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="12" class="hit" data-tip="{html.escape(tip)}"/>')
         # end label at 22nm, nudged to avoid collisions
         x, y, _, _ = pts[-1]
@@ -290,17 +353,25 @@ def tech_table():
     body = []
     for t in TECHS:
         ro = build_ro(t)
-        um = t.lam * 1e6
+        um, umy = t.lam * 1e6, t.lamy * 1e6
         m = t.metal()
         cs = " / ".join(f"{k.upper()} {v[1]:.2f}" for k, v in t.corners.items()).replace("BULK ", "")
-        if t.finfet:
+        lam = f"{t.lam*1e9:.1f}"
+        if t.kind:
+            vt = {"gaa": "LVT/RVT", "cfet": "ULVT/SVT"}[t.kind]
+            cs = f"{vt} {t.corners['hp'][1]:.2f}"
+            mod = f"BSIM-CMG 111.2.1, 3 sheet × {t.wgaa:g} nm"
+            lam = f"{t.lam*1e9:.2f} × {t.lamy*1e9:.2f}"
+        elif t.finfet:
             cs = f"HP/LSTP {t.corners['hp'][1]:.2f}"
             mod = f"BSIM-CMG (OSDI), {t.nfin[0]}/{t.nfin[1]} fin"
         else:
             mod = "BSIM3 (49)" if t.node == 180 else "BSIM4 (54)"
-        body.append([NLAB(t), mod, cs, f"{t.L*1e9:.0f}", f"{t.lam*1e9:.1f}",
-                     f"{INV_W*um:.2f} × {CELL_H*um:.2f}", f"{ro.area_um2():.2f}",
-                     f"{3*t.lam*1e9:.0f} / {t.ar:.1f}", f"{t.k:.2f}", f"{t.rho*1e8:.1f}",
+        iw = CF_INV_W if t.kind == "cfet" else INV_W
+        body.append([NLAB(t), mod, cs, f"{t.L*1e9:.0f}", lam,
+                     f"{iw*um:.3f} × {ro.height*umy:.3f}" if t.kind else f"{INV_W*um:.2f} × {CELL_H*um:.2f}",
+                     f"{ro.area_um2():.2f}" if ro.area_um2() >= 1 else f"{ro.area_um2():.3f}",
+                     f"{m.w*1e9:.0f} / {m.t/m.w:.1f}", f"{t.k:.2f}", f"{t.rho*1e8:.1f}",
                      f"{m.r()*1e-6:.2f}", f"{m.c_total()*1e9:.3f}", f"{t.r_contact:.0f}"])
     return table(["노드 [nm]", "모델", "VDD [V]", "L [nm]", "λ [nm]", "INV 셀 [µm]", "RO 면적 [µm²]",
                   "금속 W [nm] / AR", "k", "ρ<sub>eff</sub> [µΩ·cm]", "M1 r [Ω/µm]", "M1 c [fF/µm]",
@@ -356,7 +427,9 @@ def build():
     f180, f7 = k(180, "bulk", "freq_GHz", "intrinsic"), k(7, "hp", "freq_GHz", "intrinsic")
     fl180, fl7 = k(180, "bulk", "freq_GHz"), k(7, "hp", "freq_GHz")
     e180, e7 = k(180, "bulk", "E_cycle_fJ"), k(7, "hp", "E_cycle_fJ")
-    a180, a7 = build_ro(TECHS[0]).area_um2(), build_ro(TECHS[-1]).area_um2()
+    a180, a7 = build_ro(TECHS[0]).area_um2(), build_ro(FINS[-1]).area_um2()
+    acf = build_ro(GAAS[-1]).area_um2()
+    g3, cf = (lambda c, k, cfg="layout": G(3, c, cfg)[k]), (lambda c, k, cfg="layout": G(0.5, c, cfg)[k])
 
     charts = [
         line_chart("c-freq", "발진 주파수 (bulk/HP 코너, 공칭 VDD)", cfg_series("freq_GHz"), "주파수 [GHz]",
@@ -379,16 +452,16 @@ def build():
     body = f"""
 <header class="top">
   <div class="wrap">
-    <p class="eyebrow">PTM 180nm – 7nm · planar bulk + FinFET · ngspice-45.2 (OSDI) · 21-stage ring oscillator</p>
-    <h1>PTM 링 오실레이터 노드 비교</h1>
-    <p class="lede">같은 셀 토폴로지로 그린 레이아웃에서 배선 parasitic 을 추출해 12개 노드(planar bulk 7개, FinFET 5개),
-    20개 소자 코너에서 주파수·전력·에너지·누설을 비교했습니다. 소자만 있는 경우, 레이아웃 추출, 단마다 10 µm / 100 µm
-    배선을 더한 경우를 함께 시뮬레이션해 배선이 스케일링에서 차지하는 비중을 분리했습니다.</p>
+    <p class="eyebrow">180nm – A5 · planar bulk, FinFET, GAA nanosheet, CFET · ngspice-45.2 (OSDI) · 21-stage ring oscillator</p>
+    <h1>링 오실레이터 노드 비교</h1>
+    <p class="lede">같은 셀 토폴로지로 그린 레이아웃에서 배선 parasitic 을 추출해 14개 노드(PTM planar bulk 7개, PTM-MG FinFET 5개,
+    GT3 3nm GAA, MATRIX-A5 CFET), 24개 소자 코너에서 주파수·전력·에너지·누설을 비교했습니다. 소자만 있는 경우, 레이아웃 추출,
+    단마다 10 µm / 100 µm 배선을 더한 경우를 함께 시뮬레이션해 배선이 스케일링에서 차지하는 비중을 분리했습니다.</p>
     <dl class="kpis">
       <div><dt>소자 주파수 180nm → 7nm</dt><dd>{f180:.2f} → {f7:.1f} <small>GHz</small></dd></div>
       <div><dt>레이아웃 포함 주파수</dt><dd>{fl180:.2f} → {fl7:.1f} <small>GHz</small></dd></div>
       <div><dt>사이클당 에너지</dt><dd>{e180:.0f} → {e7:.2f} <small>fJ</small></dd></div>
-      <div><dt>RO 면적</dt><dd>{a180:.0f} → {a7:.2f} <small>µm²</small></dd></div>
+      <div><dt>RO 면적 180nm → A5 CFET</dt><dd>{a180:.0f} → {acf:.2f} <small>µm²</small></dd></div>
       <div><dt>레이아웃 배선 주파수 손실</dt><dd>{100*(1-fl180/f180):.0f} → {100*(1-fl7/f7):.0f} <small>%</small></dd></div>
     </dl>
   </div>
@@ -412,6 +485,17 @@ planar 에서 6.1 kΩ(130nm) → 19.7 kΩ(22nm)로 커졌다가 FinFET 에서 7�
 <li><b>에너지는 CV² 로 계속 감소, 누설 밀도는 높게 유지.</b> 사이클당 에너지는 702 fJ → 1.9 fJ (약 370배) 줄어듭니다.
 누설 밀도는 180nm 0.16 → 22nm bulk 73 nW/µm² 로 늘고, FinFET 에서도 48–78 nW/µm² 수준입니다. 저누설 코너(LP/LSTP)는
 누설이 110–290배 작은 대신 planar LP 는 3.4–4.4배, FinFET LSTP 는 1.4–2.1배 느립니다.</li>
+<li><b>GAA → CFET: 같은 계열 안에서는 CFET 이 빠르고 작다.</b> 같은 Georgia Tech 계열 카드(GT3, 그리고 그것을 바탕으로 한
+MATRIX-A5)를 비교하면, 레이아웃 포함 주파수는 3nm GAA {g3("hp","freq_GHz"):.2f} GHz → A5 CFET {cf("hp","freq_GHz"):.1f} GHz,
+사이클당 에너지는 {g3("hp","E_cycle_fJ"):.1f} → {cf("hp","E_cycle_fJ"):.1f} fJ, RO 면적은 {build_ro(GAAS[0]).area_um2():.3f} →
+{acf:.3f} µm² 입니다. nFET 를 pFET 위에 쌓아 셀 높이가 144 → 72 nm 로 줄고, 소자당 게이트 용량도 절반입니다.</li>
+<li><b>PTM-MG FinFET 의 속도는 과대평가.</b> 3nm GAA 의 소자만 주파수({g3("hp","freq_GHz","intrinsic"):.1f} GHz)는 7nm FinFET
+({f7:.1f} GHz)보다 낮습니다. GT3 소자는 PTM 7nm 핀과 구동 전류가 비슷한데(122 vs 117 µA) 게이트 용량이 5배(0.150 vs 0.029 fF)
+여서 고유 지연 C·V/I 가 0.86 ps vs 0.17 ps 입니다. 실제 3nm 공정의 값은 GT3 쪽에 가깝다고 보는 것이 타당하며, 7nm → 3nm 의
+하락은 공정이 아니라 모델 출처의 차이입니다. 그래서 차트에서 두 계열을 선으로 잇지 않았습니다.</li>
+<li><b>최소 피치 배선은 3nm 이하에서 쓸 수 없는 수준.</b> PDK 의 ITF 기준 최소 폭 M0/M2 저항은 GT3 622, A5 579 Ω/µm 로
+7nm 가정치(100 Ω/µm)의 6배입니다. 100 µm 를 최소 피치로 끌면 배선 자체의 RC(0.38·R<sub>w</sub>·C<sub>w</sub>)만 351–478 ps 로
+단 지연의 72–77% 가 되어, 주파수가 0.04–0.05 GHz 로 180nm(0.14 GHz)보다도 낮아집니다.</li>
 </ol>
 </section>
 
@@ -435,6 +519,12 @@ PTM 카드의 <code>xl</code> 이 drawn 과 printed 게이트 길이 차이를 �
 OpenVAF 로 OSDI 라이브러리로 컴파일하고, OSDI 를 켠 ngspice-45.2 에서 불러왔습니다. 111.0.0 에 없는 14개 파라미터
 (lmin/lmax 등 binning 한계, version, capmod·coremod 등 대부분 0 인 플래그, vasat·vasatcv·ldg·nseg)는 제외했습니다.
 planar 노드 결과는 ngspice-42 와 45.2 에서 동일함을 확인했습니다.</p>
+<p><b>GAA·CFET 모델.</b> 3nm GAA 는 Georgia Tech 의 공개 GT3 PDK(BSD-3), CFET 은 같은 그룹이 GT3 를 바탕으로 만든 MATRIX-A5
+2-tier CFET PDK(학술·비상업 라이선스)의 BSIM-CMG 카드입니다. 둘 다 BSIM-CMG 111.2.1 의 nanosheet 모드(GEOMOD = 5,
+sheet 3장)를 쓰므로 111.2.1 Verilog-A 를 따로 OSDI 로 컴파일했습니다. 소자 크기는 각 PDK 의 표준 셀 그대로입니다
+(GT3 L = 15 nm, WGAA = 21 nm / A5 L = 12 nm, WGAA = 11 nm, VDD 0.7 V). HP 자리에는 GT3 LVT 와 A5 ULVT, 저누설 자리에는
+GT3 RVT 와 A5 SVT 를 놓았습니다. 금속 폭·간격·두께, k, 저항률은 PDK 의 StarRC ITF 값입니다. MATRIX-A5 는 이름대로 A5(5 Å)급
+CFET 을 목표로 하며, 공개된 2nm CFET 모델은 찾지 못해 이것을 CFET 대표로 썼습니다.</p>
 <p><b>배선 모델.</b> 금속 폭·간격은 레이아웃 규칙 그대로 3λ, 두께 = AR × 폭, ILD 높이 = 두께입니다. C 는 PTM 배선 모델의
 closed-form 식(양옆 이웃 + 접지면, Miller 계수 1), R 은 크기 효과와 배리어를 포함한 유효 비저항 ρ<sub>eff</sub> 로
 계산합니다. AR, k, ρ<sub>eff</sub>, FinFET 의 M1 피치는 업계·ITRS 추세 수준의 가정치입니다. 게이트는 8 Ω/□,
@@ -457,6 +547,8 @@ closed-form 식(양옆 이웃 + 접지면, Miller 계수 1), R 은 크기 효과
 {scaling_figure()}
 <h3>FinFET</h3>
 {finfet_figures()}
+<h3>GAA nanosheet 와 CFET</h3>
+{gaa_figures()}
 <h3>추출된 parasitic</h3>
 <p class="prose">단간 net 은 구동 셀의 출력 M1 스트랩, 셀 사이 M1 링크, 다음 셀의 입력 패드와 field 게이트로 이루어집니다.
 피드백 net 은 행 전체를 가로지르는 M2 트랙이라 C 가 단간 net 의 약 8배입니다. 같은 λ 도면이라 C 는 λ 에 비례해 줄지만,
@@ -466,7 +558,8 @@ R 은 단면적이 λ² 로 줄고 ρ<sub>eff</sub> 가 커져 오히려 증가�
 
 <section>
 <h2>결과</h2>
-<p class="prose">음영 구간은 FinFET 노드입니다. x 축은 노드 순서(등간격)입니다.</p>
+<p class="prose">갈색 음영은 PTM-MG FinFET, 청록 음영은 GAA·CFET(GT3/MATRIX-A5)입니다. x 축은 노드 순서(등간격)이고,
+모델 출처가 다른 7nm 와 3nm 사이는 선을 끊었습니다.</p>
 <div class="grid2">{charts[0]}{charts[1]}</div>
 <div class="grid2">{charts[2]}{charts[3]}</div>
 <div class="grid2">{charts[4]}{charts[5]}</div>
@@ -498,11 +591,21 @@ T<sub>fin</sub> ≈ 43–71 nm)과 전류가 커서 R<sub>eff</sub> 가 7–9.5 
 <p class="prose">planar LP 는 Vth 가 높아(약 0.62–0.69 V) VDD 를 올려도 HP 보다 3.4–4.4배 느립니다. FinFET LSTP 는 같은 VDD 에서
 1.4–2.1배 느릴 뿐이며 누설은 150–290배 작습니다. 핀 구조의 게이트 장악력 덕분에 저누설 코너의 속도 손해가 planar 보다
 훨씬 작습니다. 다만 노드가 작아질수록 HP/LSTP 속도 차가 커집니다(20nm 1.4배 → 7nm 2.1배).</p>
+<h3>GAA 에서 CFET 으로</h3>
+<p class="prose">GT3 와 MATRIX-A5 는 같은 그룹, 같은 방법론의 카드라 둘의 비교는 의미가 있습니다. CFET 은 셀 높이가 6-track 144 nm
+에서 4-track 72 nm 로 절반이 되고, RO 면적은 {build_ro(GAAS[0]).area_um2():.3f} → {acf:.3f} µm² 로 2.2배 줄어듭니다.
+소자당 게이트 용량도 0.150 → 0.078 fF 로 작아(좁은 11 nm sheet) 단당 C<sub>eff</sub> 가 {g3("hp","Ceff_stage_fF"):.2f} →
+{cf("hp","Ceff_stage_fF"):.2f} fF 로 줄고, 레이아웃 포함 주파수가 {cf("hp","freq_GHz")/g3("hp","freq_GHz"):.1f}배 오릅니다.
+그러나 단당 배선에 무게가 실리면 이 이득이 사라집니다. +10 µm 에서는 두 노드가 1.23 / 1.27 GHz 로 같아지고, +100 µm 에서는
+CFET 이 오히려 느립니다(0.0486 → 0.0385 GHz). CFET 의 최소 금속이 더 좁고(9 nm) 간격도 좁아(7 nm) C/µm 이 0.149 →
+0.218 fF/µm 로 크기 때문입니다. 누설은 A5 ULVT 가 GT3 LVT 보다 약 10배 작고(6.2 vs 58.7 nW), A5 SVT 는 0.09 nW 입니다.</p>
 <h3>모델 경계에서의 불연속</h3>
 <p class="prose">180nm 카드는 PTM beta 의 BSIM3 모델로 접합 커패시턴스가 130nm 이하 카드보다 7배 커서 180 → 130nm 향상(2.9배)이
 과장되어 있습니다. 22nm bulk → 20nm FinFET 의 2.7배 도약도 모델 계열이 바뀌는 지점입니다. PTM-MG 카드에는 MOL
 parasitic 이 거의 없어 FinFET 의 절대 주파수(7nm 소자만 40 GHz, 단 지연 1.2 ps)는 낙관적인 상한으로 봐야 합니다.
-같은 계열 안의 추세 비교가 더 신뢰할 만합니다.</p>
+같은 계열 안의 추세 비교가 더 신뢰할 만합니다. 7nm FinFET → 3nm GAA 경계에서는 반대 방향의 불연속이 생깁니다. GT3 카드는
+TCAD 로 보정된 nanosheet 3장 소자라 게이트 용량이 크고(PTM 7nm 핀의 5배) 주파수가 7nm 보다 낮게 나옵니다. 배선도 7nm 까지는
+추세 가정치(ρ<sub>eff</sub> 8 µΩ·cm)인 반면 GAA·CFET 은 PDK ITF 값(12.5–17.9 µΩ·cm, 최소 폭 9–12 nm)이라 저항이 크게 뜁니다.</p>
 </section>
 
 <section>
@@ -517,6 +620,11 @@ PEX 이며, MOL 결합 커패시턴스·상부 접지면·3차원 프린지·인
 <li>공정 편차(Monte Carlo), 온도·전압 스윕은 노드 비교에 포함하지 않았습니다(45nm 단일 노드 스윕은
 <code>ringosc/README.md</code> 참고).</li>
 <li>planar 누설 DC 해석에서만 BSIM4 <code>rbodymod=0</code> 을 사용합니다(body 저항망으로 인한 비물리적 DC 해 회피).</li>
+<li>GAA·CFET 레이아웃은 같은 셀 토폴로지를 실제 셀 크기에 맞춰 x·y 를 따로 늘린 근사이며, CFET 의 층간 비아·후면 콘택 저항과
+상·하층 사이 결합 용량은 모델링하지 않았습니다. 콘택 저항은 7nm 값(257 Ω)으로 고정했습니다.</li>
+<li>FreePDK3(NCSU) 3nm 카드도 찾았지만, 릴리스 노트에 "S/D 없이 단일 sheet 로 만든 예비 모델이라 성능이 지나치게 좋다"고
+되어 있어 쓰지 않았습니다. MATRIX-A5 카드 머리말에는 "PTM-MG 7nm HP 를 GAA 로 옮긴 base 카드"라고 적혀 있어, 소자 특성
+일부가 PTM-MG 에서 왔을 수 있습니다.</li>
 </ul>
 </section>
 
@@ -525,13 +633,17 @@ PEX 이며, MOL 결합 커패시턴스·상부 접지면·3차원 프린지·인
 <pre><code># FinFET 용 도구 (한 번만): OpenVAF-Reloaded, ngspice-45.2 --enable-osdi
 openvaf-r pdk/ptm/osdi/bsimcmg/bsimcmg.va -o pdk/ptm/osdi/bsimcmg.osdi
 python3 pdk/ptm/tools/convert_ptmmg.py      # PTM-MG → pdk/ptm/ptmmg.lib
+openvaf-r pdk/gaa/osdi/bsimcmg-111.2.1/bsimcmg.va -o pdk/gaa/osdi/bsimcmg112.osdi
+sh pdk/gaa/tools/fetch_matrix.sh            # MATRIX-A5 카드 받기 + gaa.lib / cfet.lib 생성
 
 cd ringosc
 python3 layout.py                  # 레이아웃(GDS, PNG) + 추출표
-NGSPICE=/opt/ngspice-osdi/bin/ngspice python3 multinode.py   # 60개 시뮬레이션
+NGSPICE=/opt/ngspice-osdi/bin/ngspice python3 multinode.py   # 96개 시뮬레이션
 python3 report.py                  # 이 리포트(report/index.html)</code></pre>
-<p class="prose">모델: <code>pdk/ptm/ptm.lib</code> (n180 … n22lp), <code>pdk/ptm/ptmmg.lib</code> (f20hp … f7lstp).
-출처: Predictive Technology Model (mec.umn.edu/ptm), BSIM-CMG 111.0.0 (UC Berkeley, ECL-2.0), OpenVAF-Reloaded.</p>
+<p class="prose">모델: <code>pdk/ptm/ptm.lib</code> (n180 … n22lp), <code>pdk/ptm/ptmmg.lib</code> (f20hp … f7lstp),
+<code>pdk/gaa/gaa.lib</code> (g3rvt, g3lvt), <code>pdk/gaa/cfet.lib</code> (a5svt, a5lvt, a5ulvt).
+출처: Predictive Technology Model (mec.umn.edu/ptm), BSIM-CMG 111.0.0 / 111.2.1 (UC Berkeley, ECL-2.0),
+GT3 PDK (D. E. Shim et al., IEEE TED 2025), MATRIX-A5 PDK (M. Shon et al., IEEE JXCDC 2026), OpenVAF-Reloaded.</p>
 </section>
 </main>
 <div id="tip" role="tooltip" hidden></div>
@@ -539,7 +651,7 @@ python3 report.py                  # 이 리포트(report/index.html)</code></pr
     return PAGE.replace("%%BODY%%", body)
 
 
-PAGE = r"""<title>PTM 링 오실레이터 노드 비교</title>
+PAGE = r"""<title>링 오실레이터 노드 비교</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -552,7 +664,7 @@ PAGE = r"""<title>PTM 링 오실레이터 노드 비교</title>
   --grid: #e6e9ed;
   --l-nwell: #9fd49a; --l-active: #2f8f3a; --l-nplus: #e9c77a; --l-pplus: #d79ac0; --l-poly: #d1302f;
   --l-contact: #15181c; --l-metal1: #2f7fd1; --l-via1: #4b4f55; --l-metal2: #f08a1c; --lay-bg: #ffffff;
-  --l-fin: #6b4f1d;
+  --l-fin: #6b4f1d; --l-sheet: #8c5a3c; --l-bpr: #9aa1a9; --teal: #1f8a7a;
   --font: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 }
@@ -560,12 +672,12 @@ PAGE = r"""<title>PTM 링 오실레이터 노드 비교</title>
   --bg: #121417; --surface: #1a1d21; --ink: #eceef0; --ink-2: #b4bac2; --ink-3: #8d949d;
   --rule: #2c3138; --copper: #e08a5c; --copper-soft: #3a2519; --code: #22262b;
   --o1: #184f95; --o2: #2a78d6; --o3: #6da7ec; --o4: #b7d3f6; --c1: #3987e5; --c2: #d95926;
-  --grid: #262b31; --l-contact: #e9ecef; --l-via1: #c5cad0; --lay-bg: #15181b; --l-fin: #d9b26a; color-scheme: dark } }
+  --grid: #262b31; --l-contact: #e9ecef; --l-via1: #c5cad0; --lay-bg: #15181b; --l-fin: #d9b26a; --l-sheet: #c99a74; --l-bpr: #5c636b; --teal: #4fc1ad; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #121417; --surface: #1a1d21; --ink: #eceef0; --ink-2: #b4bac2; --ink-3: #8d949d;
   --rule: #2c3138; --copper: #e08a5c; --copper-soft: #3a2519; --code: #22262b;
   --o1: #184f95; --o2: #2a78d6; --o3: #6da7ec; --o4: #b7d3f6; --c1: #3987e5; --c2: #d95926;
-  --grid: #262b31; --l-contact: #e9ecef; --l-via1: #c5cad0; --lay-bg: #15181b; --l-fin: #d9b26a; color-scheme: dark }
+  --grid: #262b31; --l-contact: #e9ecef; --l-via1: #c5cad0; --lay-bg: #15181b; --l-fin: #d9b26a; --l-sheet: #c99a74; --l-bpr: #5c636b; --teal: #4fc1ad; color-scheme: dark }
 body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15.5px; line-height: 1.7; }
 .wrap { max-width: 1060px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px)); }
@@ -602,6 +714,7 @@ figcaption { font-size: 13.5px; color: var(--ink-2); margin-top: 6px; max-width:
 svg { display: block; width: 100%; height: auto; }
 .cells { display: grid; grid-template-columns: 1.55fr 1fr; gap: 18px; max-width: 760px; }
 .cells > * { min-width: 0; }
+.cells.eq { grid-template-columns: 1fr 1fr; max-width: 640px; align-items: end; }
 .lay-bg { fill: var(--lay-bg); }
 .lay-grid { stroke: var(--grid); stroke-width: .6; }
 .L-nwell { fill: var(--l-nwell); fill-opacity: .35; } .L-active { fill: var(--l-active); fill-opacity: .7; }
@@ -610,6 +723,9 @@ svg { display: block; width: 100%; height: auto; }
 .L-metal1 { fill: var(--l-metal1); fill-opacity: .5; } .L-via1 { fill: var(--l-via1); }
 .L-metal2 { fill: var(--l-metal2); fill-opacity: .55; }
 .L-fin { fill: var(--l-fin); fill-opacity: .9; }
+.L-sheet { fill: var(--l-sheet); fill-opacity: .55; } .L-bpr { fill: var(--l-bpr); fill-opacity: .5; }
+.chart .gaaband { fill: var(--teal); fill-opacity: .08; }
+.chart .famline { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 3 3; }
 .chart .finband { fill: var(--copper); fill-opacity: .06; }
 .chart .bandlab { font: 11px var(--font); fill: var(--ink-3); }
 .lay-lbl { font: 600 10px var(--mono); fill: var(--ink); }

@@ -26,6 +26,9 @@ PDK = os.path.abspath(os.path.join(HERE, "..", "pdk", "ptm"))
 LIB = os.path.join(PDK, "ptm.lib")
 LIB_MG = os.path.join(PDK, "ptmmg.lib")
 OSDI = os.path.join(PDK, "osdi", "bsimcmg.osdi")
+# GAA / CFET cards need BSIM-CMG 111.2.1 (GEOMOD=5): pdk/gaa, osdi/bsimcmg112.osdi
+PDK_GAA = os.path.abspath(os.path.join(HERE, "..", "pdk", "gaa"))
+OSDI_GAA = os.path.join(PDK_GAA, "osdi", "bsimcmg112.osdi")
 # ngspice with OSDI (needed for the BSIM-CMG FinFET models); override with $NGSPICE
 NGSPICE = os.environ.get("NGSPICE", "/opt/ngspice-osdi/bin/ngspice")
 OUT = os.path.join(HERE, "results_nodes")
@@ -55,7 +58,7 @@ def netlist(tech, corner, config, mode, datafile, tstop=0.0):
     lam = tech.lam
     bsim4 = tech.node != 180
     L = [f"* RO21 {tech.label} {corner} {config} {mode}",
-         f'.lib "{LIB_MG if tech.finfet else LIB}" {sec}',
+         f'.lib "{os.path.join(PDK_GAA, tech.lib) if tech.lib else (LIB_MG if tech.finfet else LIB)}" {sec}',
          f"VDD vdd 0 {vdd}",
          f"VEN en 0 PWL(0 0 20p {vdd})" if mode == "tran" else "VEN en 0 0"]
     extra = " rbodymod=0" if (mode == "op" and bsim4 and not tech.finfet) else ""
@@ -63,6 +66,9 @@ def netlist(tech, corner, config, mode, datafile, tstop=0.0):
         if tech.finfet:   # BSIM-CMG via OSDI: N prefix, fin count instead of width/areas
             g = f"{d.g}_l" if d.g.startswith("n") else d.g
             b = "0" if d.typ == "nch" else "vdd"
+            if tech.lib:  # GAA / CFET: one nanosheet stack per device, PDK standard-cell width
+                L.append(f"N{d.name} {d.d} {g} {d.s} {b} {d.typ} L={tech.lg}n WGAA={tech.wgaa:g}n")
+                continue
             nf = tech.nfin[0] if d.typ == "nch" else tech.nfin[1]
             L.append(f"N{d.name} {d.d} {g} {d.s} {b} {d.typ} L={tech.lg}n NFIN={nf}")
             continue
@@ -93,7 +99,7 @@ def netlist(tech, corner, config, mode, datafile, tstop=0.0):
             L += pi_chain(f"w{k}", net, f"{net}_l", segs)
         else:
             L.append(f"Vw{k} {net} {net}_l 0")
-    pre = [f"pre_osdi {OSDI}"] if tech.finfet else []
+    pre = [f"pre_osdi {OSDI_GAA if tech.lib else OSDI}"] if tech.finfet else []
     if mode == "tran":
         L += [".options method=gear reltol=1e-4", ".control"] + pre + [
               f"tran {tstop/20000:.4g} {tstop:.4g}", f"wrdata {datafile} v(n1) i(VDD)", ".endc", ".end"]
@@ -250,12 +256,12 @@ def plots(rows):
 def summary(rows):
     def g(node, corner, cfg):
         return [r for r in rows if r["node"] == node and r["corner"] == corner and r["config"] == cfg][0]
-    lines = ["node corner  VDD  f_int[GHz] f_lay[GHz] loss%  f_w10  f_w100  P_lay[uW] E_lay[fJ] "
+    lines = ["       node corner  VDD  f_int[GHz] f_lay[GHz] loss%  f_w10  f_w100  P_lay[uW] E_lay[fJ] "
              "leak[nW] leak%  area[um2]"]
     for t in TECHS:
         for c in t.corners:
             a, b, w1, w2 = (g(t.node, c, x) for x in CONFIGS)
-            lines.append(f"{t.node:4d} {c:6s} {a['vdd']:4.2f} {a['freq_GHz']:10.3f} {b['freq_GHz']:10.3f} "
+            lines.append(f"{t.label:>11} {c:6s} {a['vdd']:4.2f} {a['freq_GHz']:10.3f} {b['freq_GHz']:10.3f} "
                          f"{100*(1-b['freq_GHz']/a['freq_GHz']):5.1f} {w1['freq_GHz']:6.3f} {w2['freq_GHz']:7.4f} "
                          f"{b['P_total_uW']:9.1f} {b['E_cycle_fJ']:9.2f} {b['P_leak_uW']*1e3:8.2f} "
                          f"{b['leak_pct']:5.2f} {b['area_um2']:9.2f}")
@@ -267,6 +273,9 @@ def summary(rows):
 if __name__ == "__main__":
     if "--analyze-only" in sys.argv:
         rows = load()
+    elif "--gaa-only" in sys.argv:           # keep existing rows, (re)run the GAA / CFET nodes
+        from layout import GAAS
+        rows = run(GAAS, keep=[r for r in load() if r["node"] not in [t.node for t in GAAS]])
     elif "--fins-only" in sys.argv:          # keep existing bulk rows, (re)run the FinFET nodes
         from layout import FINS
         rows = run(FINS, keep=[r for r in load() if not r.get("finfet")])
